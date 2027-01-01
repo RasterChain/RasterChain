@@ -35,6 +35,7 @@ type gpuMiner struct {
 	dir     string
 	ids     []string
 	workers []*poclWorker
+	attempts *attemptCounter
 }
 
 // The caller must check the launch guard and operator opt-in before opening.
@@ -218,7 +219,7 @@ type gpuResult struct {
 // Search returns a candidate only. The caller independently checks the seal
 // and current head before accepting it. A repeat with a tighter bound on the
 // same job continues at the rig's next unassigned nonce.
-func (g *gpuMiner) Search(ctx context.Context, height uint64, workID common.Hash, bound *big.Int) (uint64, common.Hash, error) {
+func (g *gpuMiner) Search(ctx context.Context, height uint64, workID common.Hash, bound, strong *big.Int) (uint64, common.Hash, error) {
 	if ctx == nil || height == 0 || workID == (common.Hash{}) || bound == nil || bound.Sign() <= 0 ||
 		bound.Cmp(new(big.Int).Lsh(big.NewInt(1), 256)) > 0 {
 		return 0, common.Hash{}, errRigInput
@@ -244,10 +245,14 @@ func (g *gpuMiner) Search(ctx context.Context, height uint64, workID common.Hash
 		return 0, common.Hash{}, err
 	}
 	target := new(big.Int).Set(bound)
+	var observation *attemptJob
+	if g.attempts != nil {
+		observation = g.attempts.job(strong)
+	}
 	results := make(chan gpuResult, len(g.workers))
 	for _, w := range g.workers {
 		go func(worker *poclWorker) {
-			results <- worker.searchGPU(job, height, workID, target)
+			results <- worker.searchGPU(job, height, workID, target, observation)
 		}(w)
 	}
 	first := <-results
@@ -268,7 +273,7 @@ func (g *gpuMiner) Search(ctx context.Context, height uint64, workID common.Hash
 
 // Search owns this handle until all lanes return. Every dispatch consumes a
 // distinct lease from the shared rig, including discarded partial batches.
-func (w *poclWorker) searchGPU(ctx context.Context, height uint64, workID common.Hash, target *big.Int) gpuResult {
+func (w *poclWorker) searchGPU(ctx context.Context, height uint64, workID common.Hash, target *big.Int, observation *attemptJob) gpuResult {
 	r := w.gpu.rig
 	var value big.Int
 	for ctx.Err() == nil {
@@ -284,11 +289,18 @@ func (w *poclWorker) searchGPU(ctx context.Context, height uint64, workID common
 		if err != nil || ctx.Err() != nil {
 			_ = r.Complete(lease, 0)
 			if err == nil {
+				if observation != nil {
+					observation.record(rows)
+				}
 				err = ctx.Err()
 			}
 			return gpuResult{err: deviceFailure(r, w.gpu.id, err)}
 		}
-		if err := r.Complete(lease, uint64(len(rows))); err != nil {
+		err = r.Complete(lease, uint64(len(rows)))
+		if observation != nil {
+			observation.record(rows)
+		}
+		if err != nil {
 			return gpuResult{err: deviceFailure(r, w.gpu.id, err)}
 		}
 		for i, row := range rows {

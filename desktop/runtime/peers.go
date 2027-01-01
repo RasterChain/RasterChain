@@ -52,6 +52,11 @@ type rasterMatch struct {
 	at  time.Time
 }
 
+type peerProgress struct {
+	start, target uint64
+	pulling bool
+}
+
 func (e *rasterEngine) peerStatus() rasterHello {
 	head := e.chain.CurrentBlock()
 	return rasterHello{45780, e.network, e.genesis, rasterTip{head.Number.Uint64(), head.Hash()}}
@@ -225,6 +230,8 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	var remote, match rasterMatch
+	var progress peerProgress
+	defer e.activePeers.Delete(peer)
 	var pending []rasterTip
 	var sent time.Time
 	var outgoing chan announcement
@@ -344,6 +351,16 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 				return err
 			}
 		}
+		if len(pending) == 0 {
+			progress = peerProgress{}
+		} else {
+			if !progress.pulling {
+				progress.start = e.chain.CurrentBlock().Number.Uint64()
+			}
+			progress.pulling = true
+			progress.target = remote.tip.Height
+		}
+		e.activePeers.Store(peer, progress)
 	}
 }
 

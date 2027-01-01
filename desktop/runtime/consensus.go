@@ -43,6 +43,7 @@ type rasterEngine struct {
     chain *core.BlockChain
     importMu sync.Mutex
     peerHeads sync.Map
+    activePeers sync.Map // authenticated RasterChain peers and in-flight pulls
     synced atomic.Int64
     txPool transactionPool
     outgoing announcementFeed

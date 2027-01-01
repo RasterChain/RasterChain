@@ -23,7 +23,7 @@ import (
 // Only these receivers are registered. Never expose the engine's methods,
 // account manager, signing facilities, peer controls or miner over RPC.
 type archiveRPC struct{ e *rasterEngine }
-type networkRPC struct{ id uint64 }
+type networkRPC struct{ e *rasterEngine }
 
 func startRPC(ctx context.Context, e *rasterEngine, address string) (func(), error) {
 	if address == "" {
@@ -46,7 +46,7 @@ func startRPC(ctx context.Context, e *rasterEngine, address string) (func(), err
 	if err := api.RegisterName("eth", &archiveRPC{e}); err != nil {
 		return nil, err
 	}
-	if err := api.RegisterName("net", &networkRPC{e.network}); err != nil {
+	if err := api.RegisterName("net", &networkRPC{e}); err != nil {
 		return nil, err
 	}
 	listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(addr))
@@ -75,7 +75,38 @@ func startRPC(ctx context.Context, e *rasterEngine, address string) (func(), err
 	return func() { detach(); stop() }, nil
 }
 
-func (n *networkRPC) Version() string { return strconv.FormatUint(n.id, 10) }
+func (n *networkRPC) Version() string { return strconv.FormatUint(n.e.network, 10) }
+
+func (n *networkRPC) PeerCount() hexutil.Uint64 {
+	var count hexutil.Uint64
+	n.e.activePeers.Range(func(_, _ any) bool {
+		count++
+		return true
+	})
+	return count
+}
+
+// A remote height is a progress estimate. Only locally imported blocks
+// determine currentBlock. An idle node can have zero connected peers.
+func (a *archiveRPC) Syncing() any {
+	height := a.e.chain.CurrentBlock().Number.Uint64()
+	var best peerProgress
+	a.e.activePeers.Range(func(_, value any) bool {
+		p := value.(peerProgress)
+		if p.pulling && (!best.pulling || p.target > best.target) {
+			best = p
+		}
+		return true
+	})
+	if !best.pulling {
+		return false
+	}
+	return map[string]hexutil.Uint64{
+		"startingBlock": hexutil.Uint64(best.start),
+		"currentBlock": hexutil.Uint64(height),
+		"highestBlock": hexutil.Uint64(max(height, best.target)),
+	}
+}
 
 func (a *archiveRPC) ChainId() *hexutil.Big {
 	return (*hexutil.Big)(a.e.chain.Config().GetChainID())

@@ -96,11 +96,13 @@ func runClient(ctx context.Context, args []string) (err error) {
     flags.Var(&peers, "peer", "explicit RasterChain enode (repeat for more peers)")
     listen := flags.String("listen", "", "local IP:port for incoming RasterChain peers")
     endpoint := flags.String("rpc", "", "loopback IP:port for wallet RPC")
+    activity := flags.String("index-rpc", "", "separate loopback endpoint for archive indexing")
     dir := flags.String("datadir", "", "dedicated archive directory")
     height := flags.Uint64("height", 0, "canonical height to export")
     gpu := flags.String("gpu", "", "comma-separated NVIDIA GPU UUIDs")
     payout := flags.String("beneficiary", "", "public XRC payout address")
-    pooled := flags.Bool("pool", false, "join the native cooperative reward pool")
+    pooled := flags.Bool("pool", true, "share eligible work through RasterPool (use --solo for solo mining)")
+    solo := flags.Bool("solo", false, "mine solo and keep the strong reward on your winning blocks")
     cutoff := flags.String("cutoff", "84", "device temperature cutoff in Celsius, maximum 84")
     if err := flags.Parse(args[1:]); err != nil {
         if errors.Is(err, flag.ErrHelp) {
@@ -145,17 +147,23 @@ func runClient(ctx context.Context, args []string) (err error) {
     if flags.NArg() != 0 {
         return errors.New("unexpected positional arguments. Provide values using the named options")
     }
-    if cmd != "mine" {
-        var miningOption bool
-        flags.Visit(func(option *flag.Flag) {
-            switch option.Name {
-            case "beneficiary", "gpu", "pool", "cutoff":
-                miningOption = true
-            }
-        })
-        if miningOption {
-            return errors.New("--beneficiary, --gpu, --pool and --cutoff require the mine command")
+    var miningOption, poolSet, soloSet bool
+    flags.Visit(func(option *flag.Flag) {
+        switch option.Name {
+        case "beneficiary", "gpu", "pool", "solo", "cutoff":
+            miningOption = true
         }
+        poolSet = poolSet || option.Name == "pool"
+        soloSet = soloSet || option.Name == "solo"
+    })
+    if cmd != "mine" && miningOption {
+        return errors.New("--beneficiary, --gpu, --pool, --solo and --cutoff require the mine command")
+    }
+    if poolSet && soloSet {
+        return errors.New("choose only one mining mode flag: --pool or --solo")
+    }
+    if soloSet {
+        *pooled = !*solo
     }
     var gpuIDs []string
     var payoutAddress common.Address
@@ -194,6 +202,9 @@ func runClient(ctx context.Context, args []string) (err error) {
     }
     if *dir == "" {
         return errors.New("provide --datadir for the node archive")
+    }
+    if *activity != "" && cmd != "node" {
+        return errors.New("--index-rpc requires the node command")
     }
     if (cmd == "node" || cmd == "mine") && len(peers.values) == 0 && *listen == "" {
         return errors.New("provide a RasterChain --peer or --listen address")
@@ -235,6 +246,14 @@ func runClient(ctx context.Context, args []string) (err error) {
         return err
     }
     defer server.Stop()
+    if *activity != "" {
+        closeIndex, err := startActivityRPC(e, *activity)
+        if err != nil {
+            return err
+        }
+        defer closeIndex()
+        log.Printf("Archive indexing RPC listening on %s", *activity)
+    }
     log.Printf("Node chain=%d genesis=%s head=%d peer=%s listen=%s", openingChainID, e.genesis,
         e.chain.CurrentBlock().Number.Uint64(), server.Self().URLv4(), server.ListenAddr)
     if *endpoint != "" {
@@ -248,6 +267,11 @@ func runClient(ctx context.Context, args []string) (err error) {
     if cmd == "node" {
         <-ctx.Done()
         return nil
+    }
+    if *pooled {
+        log.Print("Mining reward mode: RasterPool (shared strong rewards). Use --solo to mine solo.")
+    } else {
+        log.Print("Mining reward mode: Solo")
     }
     log.Print("Miner waiting for the opening time and a synchronized peer")
     tick := time.NewTicker(500*time.Millisecond)

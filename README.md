@@ -8,13 +8,13 @@ RasterChain is a proof-of-work network. Its native currency is **XRC**. You can 
 
 | What you want to do | Download |
 | --- | --- |
-| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.2/RasterChain-windows-amd64.zip) |
-| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.2/RasterChain-linux-amd64.zip) |
-| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.2/RasterChain-archive-linux-amd64.zip) |
+| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.3/RasterChain-windows-amd64.zip) |
+| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.3/RasterChain-linux-amd64.zip) |
+| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.3/RasterChain-archive-linux-amd64.zip) |
 
 These are command-line programs. Open a terminal in the extracted folder so you can see startup messages. The graphical app is maintained separately as [Desktop](https://github.com/RasterChain/Desktop).
 
-The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.2/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
+The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.3/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
 
 ## Run a node
 
@@ -67,7 +67,7 @@ read -r address
 
 The miner waits for a synchronized peer, then builds a dataset of about 2 GiB on first use. Each GPU gets a different range of work. The maximum supported temperature cutoff is 84 °C. You can choose a lower value. Stop with **Ctrl+C**.
 
-**RasterPool is the default in this source version.** Running an existing mining command without a mode flag now shares the 6 XRC strong reward from pooled blocks according to eligible work. To keep mining solo, append `--solo` before restarting. The global weak reward applies in both modes.
+**RasterPool is the default.** Running an existing mining command without a mode flag now shares the 6 XRC strong reward from pooled blocks according to eligible work. To keep mining solo, append `--solo` before restarting. The global weak reward applies in both modes.
 
 For scripts that also run on older clients, use `--pool` for RasterPool or `--pool=false` for Solo. Use only one mode flag. Stop the miner before switching modes and check the reward mode in the startup log on this version.
 

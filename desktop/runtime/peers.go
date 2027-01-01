@@ -204,11 +204,11 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 	sub := e.chain.SubscribeChainHeadEvent(heads)
 	defer sub.Unsubscribe()
 	changed := make(chan struct{}, 1)
+	// InsertChain sends the head synchronously. Keep draining until the
+	// subscription ends, even if shutdown cancels this peer mid-import.
 	go func() {
 		for {
 			select {
-			case <-ctx.Done():
-				return
 			case <-sub.Err():
 				cancel()
 				return

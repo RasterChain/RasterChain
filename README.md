@@ -8,13 +8,21 @@ RasterChain is a proof-of-work network. Its native currency is **XRC**. You can 
 
 | What you want to do | Download |
 | --- | --- |
-| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.4/RasterChain-windows-amd64.zip) |
-| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.4/RasterChain-linux-amd64.zip) |
-| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.4/RasterChain-archive-linux-amd64.zip) |
+| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-windows-amd64.zip) |
+| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-linux-amd64.zip) |
+| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-archive-linux-amd64.zip) |
 
 These are command-line programs. Open a terminal in the extracted folder so you can see startup messages. The graphical app is maintained separately as [Desktop](https://github.com/RasterChain/Desktop).
 
-The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.4/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
+The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
+
+## Checking and updating your version
+
+Run `./RasterChain --version` on Linux or `.\RasterChain.exe --version` on Windows. This prints the version without starting a node, opening chain data or using a GPU.
+
+Desktop manages its own CLI. Compatible versions of Desktop can download a verified update from the official GitHub release while you mine. The running node or miner keeps its current executable until you stop it. The staged CLI takes effect on your next manual start. An update never starts mining.
+
+For a standalone CLI, verify the ZIP with SHA256SUMS, extract it to a fresh directory and switch after the current process exits. Keep your data directory. The Desktop compatibility manifest is for automated updates and does not need to be installed manually.
 
 ## Run a node
 

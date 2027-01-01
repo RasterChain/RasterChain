@@ -197,6 +197,7 @@ func (e *rasterEngine) mine(ctx context.Context, payee common.Address, pooled bo
     if err := e.miner.Prepare(ctx, e.chain.CurrentBlock().Number.Uint64()+1); err != nil {
         return err
     }
+    log.Print("GPU worker ready")
     for ctx.Err() == nil {
         err := e.mineHeight(ctx, payee, pooled)
         if err != nil && !errors.Is(err, errStaleWork) {

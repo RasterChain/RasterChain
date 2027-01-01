@@ -68,6 +68,7 @@ type rigLane struct {
 	needsSample                   bool
 	hasTemp                       bool
 	temp                          int
+	fault                         string
 	sample                        time.Time
 	resumeAfter                   time.Time
 	rate                          uint64
@@ -140,6 +141,9 @@ func (d *rigLane) pause(reason string, at time.Time) {
 
 func (d *rigLane) safe(now time.Time) bool {
 	if !d.hasTemp || now.Before(d.sample) || now.Sub(d.sample) >= rigSampleLimit {
+		if d.hasTemp && d.paused == "" {
+			d.fault = "stale"
+		}
 		pauseAt := now
 		if d.hasTemp && !now.Before(d.sample) {
 			// A delayed poll detects expiry at the end of the sample's lifetime.
@@ -152,12 +156,16 @@ func (d *rigLane) safe(now time.Time) bool {
 		return false
 	}
 	if d.temp >= d.LimitC {
+		if d.paused == "" {
+			d.fault = "hot"
+		}
 		if d.selected {
 			d.pause("hot", now)
 		}
 		return false
 	}
 	if d.stop != nil && !now.Before(d.lease.Deadline) {
+		d.fault = "timeout"
 		d.pause("timeout", now)
 		return false
 	}
@@ -178,6 +186,12 @@ func (r *rig) Sample(id string, started time.Time, tempC int, valid bool) error 
 	d.hasTemp = valid && tempC > 0 && tempC <= 125 &&
 		started.After(d.sample) && started.After(d.resumeAfter) &&
 		!started.After(now) && now.Sub(started) < rigSampleLimit
+	if !d.hasTemp && d.paused == "" {
+		d.fault = "missing"
+		if !started.IsZero() && now.Sub(started) >= rigSampleLimit {
+			d.fault = "stale"
+		}
+	}
 	if d.hasTemp {
 		d.temp, d.sample = tempC, started
 	}
@@ -186,6 +200,9 @@ func (r *rig) Sample(id string, started time.Time, tempC int, valid bool) error 
 		return errRigPause
 	}
 	d.needsSample = false
+	if d.paused == "" {
+		d.fault = ""
+	}
 	return nil
 }
 
@@ -230,6 +247,7 @@ func (r *rig) Resume(id string) error {
 		return errRigPause
 	}
 	d.paused = ""
+	d.fault = ""
 	return nil
 }
 

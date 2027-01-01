@@ -104,6 +104,10 @@ func parseNVIDIA(data []byte, started time.Time) (*rig, error) {
 		// Missing or expired telemetry leaves the reading unavailable.
 		temp, err := strconv.Atoi(row[3])
 		_ = snapshot.Sample(lane.ID, started, temp, err == nil)
+		if !lane.hasTemp {
+			// Propagate the original query time, including for stale results.
+			lane.sample = started
+		}
 	}
 	return snapshot, nil
 }

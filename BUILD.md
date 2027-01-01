@@ -1,5 +1,7 @@
 # Building RasterChain
 
+For the fastest setup, use the [prebuilt clients](README.md#choose-your-download). Building from source is for developers and operators who want to compile their own executable.
+
 The build uses a separate Core-Geth source checkout, a pinned native dependency archive and a Go module cache. The build script applies a Go overlay to the state processor and fork choice. It leaves the Core-Geth checkout intact.
 
 ## Dependencies
@@ -11,7 +13,15 @@ The build uses a separate Core-Geth source checkout, a pinned native dependency 
 
 ## Build commands
 
-Run from the repository root. Set `CORE` to the absolute Core-Geth checkout path, `REFERENCE` to the archive path and `CACHE` to the Go module cache. Supply a populated cache using the pinned [module file](tools/launchcheck/desktop.mod) and [checksums](tools/launchcheck/desktop.sum). With a new cache, prepare the dependencies before the offline build.
+Open a terminal in the RasterChain repository on a Linux x64 build host. Download the native archive from the link above and extract the pinned Core-Geth checkout into a separate folder. Keep the native archive compressed. For example, with the checkout and archive in your home directory, use the following paths. Adjust them to match your files.
+
+```sh
+CORE="$HOME/core-geth"
+REFERENCE="$HOME/ethash.tar.gz"
+CACHE="$(go env GOMODCACHE)"
+```
+
+Run the remaining commands in that same terminal. Set `CORE` to the absolute Core-Geth checkout path, `REFERENCE` to the archive path and `CACHE` to the Go module cache. Supply a populated cache using the pinned [module file](tools/launchcheck/desktop.mod) and [checksums](tools/launchcheck/desktop.sum). With a new cache, prepare the dependencies before the offline build.
 
 ```sh
 ROOT="$PWD"
@@ -31,4 +41,4 @@ export CGO_CPPFLAGS="-I$PWD/dist/include" CGO_LDFLAGS="-O2 -g0 -static" SOURCE_D
 python3.14 tools/launchcheck/client_build.py "$CORE" dist/windows --reference "$REFERENCE" --module-cache "$CACHE" --target windows-amd64 --gpu
 ```
 
-The executables are `RasterChain` on Linux and `RasterChain.exe` on Windows. Each build embeds the network settings in [ops](ops/). The [upstream license files](licenses/) accompany distributions.
+The server build is in `dist/server`, the Linux GPU build in `dist/linux` and the Windows GPU build in `dist/windows`. The executables are `RasterChain` on Linux and `RasterChain.exe` on Windows. Each build embeds the network settings in [ops](ops/). The [upstream license files](licenses/) accompany distributions.

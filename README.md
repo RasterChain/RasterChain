@@ -1,60 +1,104 @@
 # RasterChain
 
-RasterChain is a proof-of-work network built on Core-Geth. The headless client runs an archive node and can use explicitly selected NVIDIA GPUs for RasterPoW. The verifier runs independently of the mining hardware.
+RasterChain is a proof-of-work network. Its native currency is **XRC**. You can use the explorer without installing anything, run an archive node to verify the chain yourself, or use the GPU client to mine.
 
-| Network parameter | Value |
+[Block explorer](https://explorer.rasterchain.org/) · [Backup explorer](https://rasterchain.org/explorer/) · [Downloads](https://github.com/RasterChain/RasterChain/releases/tag/v1.0.1) · [Mining guide](https://rasterchain.org/mining/)
+
+## Choose your download
+
+| What you want to do | Download |
 | --- | --- |
-| Asset | XRC · 18 decimals |
-| Chain and peer network ID | 45780 (`0xb2d4`) |
-| Genesis | 1 January 2027, 14:00 UTC |
-| Genesis hash | `0xa985b5600739efbcbf66ae28f0d80a99be407e1610acc463a15b3b3a9af2d5fb` |
-| Initial allocation | 0 XRC |
-| Block gas limit | 50,000,000 |
-| Difficulty adjustment | ASERT · 5 second target · 600 second half-life |
-| Block subsidy | 10 XRC · 6 strong · 2 weak · 2 founder |
+| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.1/RasterChain-windows-amd64.zip) |
+| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.1/RasterChain-linux-amd64.zip) |
+| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.1/RasterChain-archive-linux-amd64.zip) |
+
+These are command-line programs. Open a terminal in the extracted folder so you can see startup messages. The graphical app is maintained separately as [Desktop](https://github.com/RasterChain/Desktop).
+
+The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.1/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
 
 ## Run a node
 
-Extract the client for your platform. Use PowerShell on Windows or a terminal on Linux. The archive-only Linux build requires no GPU. Run one process per data directory.
+A node checks and stores blocks. It can run without mining. Use a dedicated data directory with space for the growing archive. If you're here to mine, you can [skip directly to mining](#mine). The miner starts its own node.
 
 ### Windows
 
+Right-click inside the extracted folder and choose **Open in Terminal**. Select PowerShell. Paste the complete block.
+
 ```powershell
-$peer = 'enode://a6a01db97d095bc84a950cec56e0dd42d634c35826eb597e2762c8549a4a583c6dd4cfe181ff8ab6efa4a1aa7febf43be659ab903eeb6c2b236bdd727fc426bb@15.235.162.235:30303?discport=0'
-.\RasterChain.exe node --datadir .\data --peer $peer --rpc 127.0.0.1:8545
+.\RasterChain.exe node --datadir .\data --peer 'enode://a6a01db97d095bc84a950cec56e0dd42d634c35826eb597e2762c8549a4a583c6dd4cfe181ff8ab6efa4a1aa7febf43be659ab903eeb6c2b236bdd727fc426bb@15.235.162.235:30303?discport=0' --rpc 127.0.0.1:8545
 ```
 
 ### Linux
 
 ```sh
-peer='enode://a6a01db97d095bc84a950cec56e0dd42d634c35826eb597e2762c8549a4a583c6dd4cfe181ff8ab6efa4a1aa7febf43be659ab903eeb6c2b236bdd727fc426bb@15.235.162.235:30303?discport=0'
-./RasterChain node --datadir ./data --peer "$peer" --rpc 127.0.0.1:8545
+chmod +x ./RasterChain
+./RasterChain node --datadir ./data --peer 'enode://a6a01db97d095bc84a950cec56e0dd42d634c35826eb597e2762c8549a4a583c6dd4cfe181ff8ab6efa4a1aa7febf43be659ab903eeb6c2b236bdd727fc426bb@15.235.162.235:30303?discport=0' --rpc 127.0.0.1:8545
 ```
 
-Use `--peer` once per additional trusted connection address. Each peer must present the RasterChain chain ID, peer network ID and genesis. Set `--listen 0.0.0.0:30303` to accept incoming connections. RPC is optional and accepts loopback connections only. The [service unit](deployment/rasterchain.service) runs an archive node.
+The startup line shows your chain ID, genesis hash and local height. A new archive starts at block zero. Compare your local height with the explorer as it syncs. Use **Ctrl+C** and let the process exit before starting another command with the same data directory.
 
 ## Mine
 
-Use the GPU build with a supported NVIDIA driver, OpenCL 1.2 and `nvidia-smi`. Run `nvidia-smi -L` to find the device UUIDs. Replace the example address and UUIDs with your public payout address and selected devices. Keep the peer variable from the node instructions. Stop the node first if you are reusing its data directory.
+You need a supported NVIDIA GPU, an OpenCL driver, and a **public 0x receiving address** from a wallet you control. Only the receiving address is needed. Never enter your recovery phrase or private key.
+
+The commands below show the NVIDIA cards and ask for a GPU UUID and payout address. Copy the full identifier starting with `GPU-`. For multiple cards, enter their UUIDs separated by commas without spaces. Run all lines in the same terminal.
+
+### Windows mining
 
 ```powershell
-.\RasterChain.exe mine --datadir .\data --peer $peer --beneficiary 0xYOUR_ADDRESS --gpu GPU-UUID-1,GPU-UUID-2 --cutoff 84
+nvidia-smi -L
+$gpu = (Read-Host 'GPU UUID or comma-separated UUIDs').Trim()
+$address = (Read-Host 'Public 0x payout address').Trim()
+if ($address -notmatch '^0x[0-9a-f]{40}$' -or $address -match '^0x0{40}$') { throw 'Enter a nonzero public 0x address' }
+.\RasterChain.exe mine --datadir .\data --peer 'enode://a6a01db97d095bc84a950cec56e0dd42d634c35826eb597e2762c8549a4a583c6dd4cfe181ff8ab6efa4a1aa7febf43be659ab903eeb6c2b236bdd727fc426bb@15.235.162.235:30303?discport=0' --beneficiary "$address" --gpu "$gpu" --cutoff 84
 ```
+
+### Linux mining
 
 ```sh
-./RasterChain mine --datadir ./data --peer "$peer" --beneficiary 0xYOUR_ADDRESS --gpu GPU-UUID-1,GPU-UUID-2 --cutoff 84
+chmod +x ./RasterChain
+nvidia-smi -L
+printf 'GPU UUID or comma-separated UUIDs: '
+read -r gpu
+printf 'Public 0x payout address: '
+read -r address
+./RasterChain mine --datadir ./data --peer 'enode://a6a01db97d095bc84a950cec56e0dd42d634c35826eb597e2762c8549a4a583c6dd4cfe181ff8ab6efa4a1aa7febf43be659ab903eeb6c2b236bdd727fc426bb@15.235.162.235:30303?discport=0' --beneficiary "$address" --gpu "$gpu" --cutoff 84
 ```
 
-Add `--pool` to join cooperative mining. Each selected GPU receives its own nonce range. The miner waits for the genesis time and a synchronized peer before preparing the dataset. The initial dataset is about 2 GiB. Device temperature readings must be current and below the configured cutoff. Press Ctrl+C to stop.
+The miner waits for a synchronized peer, then builds a dataset of about 2 GiB on first use. Each GPU gets a different range of work. The maximum supported temperature cutoff is 84 °C. You can choose a lower value. Stop with **Ctrl+C**.
 
-## Consensus and rewards
+Solo mining is the default. Add `--pool` to the end of the command for RasterPool. Members share eligible rewards according to verified work. To switch modes, stop the client and start it again with your chosen settings.
 
-The client checks time, ancestry, RasterPoW results, transaction execution, receipt roots, state roots and native rewards on import. It selects the branch with the greatest cumulative verified work. Equal work uses the lower tip hash. Confirmations can reverse when a heavier branch arrives.
+## Common problems
 
-Solo and founder income matures after 720 blocks. The [founder address](ops/founder.json) receives 2 XRC from the block subsidy. Weak and cooperative rewards use work-weighted periods of 120 blocks. Late standalone proofs can earn credit for the original period through the fifth following height. Delayed proofs add no historical work. The base fee is burned.
+| Symptom | What to do |
+| --- | --- |
+| “Unexpected arguments or mining options without the mine command” | Paste the complete mining example above. Earlier examples depended on a shell variable called `$peer`. The new examples include the address directly. |
+| The command is missing or a window closes immediately | Extract the ZIP, then run the command from PowerShell or a Linux terminal in the extracted folder. |
+| Waiting for a synchronized peer | Check the complete enode address and outbound TCP access to port 30303. You can add another RasterChain peer with a second `--peer`. |
+| GPU detection fails | Check that `nvidia-smi -L` lists your GPU and that the driver provides OpenCL. The archive-only build cannot mine. |
+| Temperature sample expired | The first stale startup reading gets one retry. Check that `nvidia-smi` responds promptly. Restart mining once readings are current. |
+| Missing temperature, hot GPU or dispatch timeout | Check the driver, cooling and device load. The miner pauses on unsafe readings. Restart the command explicitly once the issue is resolved. |
+| The data directory is locked | Stop the other node or miner using that folder and wait for it to exit. |
 
-## Release status
+## Network and rewards
 
-These unsigned builds have not completed live GPU or independent network qualification. The UTC rule limits when nodes accept blocks. With a public genesis it cannot establish when a miner computed a proof. Omission of a weak proof through its full eligibility window can still affect payouts.
+| Setting | Value |
+| --- | --- |
+| Public RPC | `https://rpc.rasterchain.org/` |
+| Chain ID and peer network ID | 45780 (`0xb2d4`) |
+| Currency | XRC · 18 decimals |
+| Genesis | 1 January 2027, 14:00 UTC · zero premine |
+| Genesis hash | `0xa985b5600739efbcbf66ae28f0d80a99be407e1610acc463a15b3b3a9af2d5fb` |
+| Gas limit | 50,000,000 per block |
+| Block target | Five seconds on average, adjusted by ASERT with a 600-second half-life |
 
-[Build from source](BUILD.md) · [Network settings](ops/network.json) · [Genesis](ops/genesis.json) · [Runtime](desktop/runtime/) · [RasterPoW](research/rasterpow/)
+Each canonical block after genesis issues 10 XRC. Strong work receives 6 XRC, weak work shares 2 XRC and the [founder](ops/founder.json) receives 2 XRC. Solo and founder payments mature after 720 blocks. Weak and cooperative work use 120-block reward periods. A standalone weak proof can still earn credit through the fifth following height. Proofs omitted throughout the window expire unpaid, which can affect the other miners’ shares. The base fee is burned. A heavier branch can reverse confirmations.
+
+## Operators and developers
+
+The node uses explicit peer addresses. To accept incoming peers, add `--listen 0.0.0.0:30303`. The [Linux service](deployment/rasterchain.service) runs an archive node. Keep the node's local RPC bound to loopback.
+
+The public RPC supports canonical chain reads and submission of signed transactions. Version 1.0.0 lacks gas estimation, contract calls and local signing. See the [RPC guide](https://rasterchain.org/developers/#rpc) for the method list.
+
+[Build from source](BUILD.md) · [Network configuration](ops/network.json) · [Genesis](ops/genesis.json) · [Client source](desktop/runtime/) · [RasterPoW](research/rasterpow/)

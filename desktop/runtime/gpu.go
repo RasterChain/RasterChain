@@ -3,11 +3,15 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log"
 	"math/big"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -59,14 +63,35 @@ func openGPUMiner(ctx context.Context, ids []string, cacheDir string, cutoff int
 	if err != nil {
 		return nil, err
 	}
+	// The first driver query may include driver startup. Collect a fresh
+	// inventory before selecting anything. A paused worker never auto-resumes.
+	retry := false
+	for _, id := range g.ids {
+		lane := r.lanes[id]
+		if lane == nil || lane.fault == "missing" || lane.temp >= cutoff {
+			retry = false
+			break
+		}
+		if lane.fault == "stale" || time.Since(lane.sample) >= rigSampleLimit {
+			retry = true
+		}
+	}
+	if retry {
+		log.Print("First NVIDIA temperature sample expired. Reading the selected GPUs again before starting")
+		r, err = readNVIDIA(ctx, exec.CommandContext)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, id := range g.ids {
 		if r.lanes[id] == nil {
-			return nil, errRigInput
+			return nil, fmt.Errorf("%s was not detected. List available UUIDs with nvidia-smi -L", id)
 		}
 		r.lanes[id].LimitC = cutoff
 		if err := r.Select(id, true); err != nil {
-			return nil, err
+			return nil, deviceFailure(r, id, err)
 		}
+		log.Printf("Selected %s (%s), %d °C, cutoff %d °C", id, r.lanes[id].model, r.lanes[id].temp, cutoff)
 	}
 	g.ctx, g.cancel = context.WithCancel(ctx)
 	g.session.rig, g.session.native = r, g
@@ -77,6 +102,30 @@ func openGPUMiner(ctx context.Context, ids []string, cacheDir string, cutoff int
 	}
 	context.AfterFunc(g.ctx, g.Close)
 	return g, nil
+}
+
+func deviceFailure(r *rig, id string, cause error) error {
+	if !errors.Is(cause, errRigPause) && !errors.Is(cause, errRigLease) {
+		return fmt.Errorf("%s: %w", id, cause)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d := r.lanes[id]
+	if d == nil {
+		return fmt.Errorf("%s is missing from the NVIDIA inventory", id)
+	}
+	reason := "device monitoring is no longer active"
+	switch d.fault {
+	case "stale":
+		reason = "temperature sample expired (one-second limit). Check nvidia-smi response time"
+	case "missing":
+		reason = "no valid temperature reading. Check the NVIDIA driver and nvidia-smi"
+	case "hot":
+		reason = fmt.Sprintf("temperature reached the %d °C cutoff. Let the card cool", d.LimitC)
+	case "timeout":
+		reason = "GPU dispatch exceeded its deadline. Check device load and driver availability"
+	}
+	return fmt.Errorf("%s: %s. Restart mining explicitly after resolving the issue", id, reason)
 }
 
 func (g *gpuMiner) Close() {
@@ -129,15 +178,15 @@ func (g *gpuMiner) prepareLocked(ctx context.Context, height uint64) error {
 		if w == nil {
 			next, err := prepareSelectedGPU(ctx, &g.session, id, g.dir, height, nil)
 			if err != nil {
-				return err
+				return deviceFailure(g.session.rig, id, err)
 			}
 			g.workers[i] = next
 		} else {
 			if !w.gpu.allowed(nil) {
-				return errRigPause
+				return deviceFailure(g.session.rig, id, errRigPause)
 			}
 			if err := w.PrepareHeight(height); err != nil {
-				return err
+				return deviceFailure(g.session.rig, id, err)
 			}
 		}
 	}
@@ -154,7 +203,7 @@ func (g *gpuMiner) ready() error {
 	}
 	for _, w := range g.workers {
 		if !w.gpu.allowed(nil) {
-			return errRigPause
+			return deviceFailure(g.session.rig, w.gpu.id, errRigPause)
 		}
 	}
 	return nil
@@ -225,7 +274,7 @@ func (w *poclWorker) searchGPU(ctx context.Context, height uint64, workID common
 	for ctx.Err() == nil {
 		lease, err := r.AssignBounded(w.gpu.id, workID, 4)
 		if err != nil {
-			return gpuResult{err: err}
+			return gpuResult{err: deviceFailure(r, w.gpu.id, err)}
 		}
 		if err := ctx.Err(); err != nil {
 			_ = r.Complete(lease, 0)
@@ -237,10 +286,10 @@ func (w *poclWorker) searchGPU(ctx context.Context, height uint64, workID common
 			if err == nil {
 				err = ctx.Err()
 			}
-			return gpuResult{err: err}
+			return gpuResult{err: deviceFailure(r, w.gpu.id, err)}
 		}
 		if err := r.Complete(lease, uint64(len(rows))); err != nil {
-			return gpuResult{err: err}
+			return gpuResult{err: deviceFailure(r, w.gpu.id, err)}
 		}
 		for i, row := range rows {
 			if value.SetBytes(row[1][:]).Cmp(target) < 0 {

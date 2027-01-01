@@ -12,6 +12,8 @@ import (
     "os"
     "os/signal"
     "path/filepath"
+    "regexp"
+    "strconv"
     "strings"
     "syscall"
     "time"
@@ -20,15 +22,49 @@ import (
     "github.com/ethereum/go-ethereum/rlp"
 )
 
-type peerList []string
+const missingPeerValue = "--peer requires a RasterChain enode. In PowerShell, set $peer before using it"
 
-func (p *peerList) String() string { return strings.Join(*p, ",") }
+var miningUUID = regexp.MustCompile(`^GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+type peerList struct {
+    values []string
+    err    error
+}
+
+func (p *peerList) String() string { return strings.Join(p.values, ",") }
 func (p *peerList) Set(raw string) error {
-    if raw == "" || len(*p) >= 8 {
-        return errRasterPeer
+    if strings.TrimSpace(raw) == "" || strings.HasPrefix(raw, "-") {
+        p.err = errors.New(missingPeerValue)
+        return p.err
     }
-    *p = append(*p, raw)
+    if len(p.values) >= 8 {
+        p.err = errors.New("use at most eight --peer options")
+        return p.err
+    }
+    p.values = append(p.values, raw)
     return nil
+}
+
+func miningGPUList(raw string) ([]string, error) {
+    if strings.TrimSpace(raw) == "" || strings.HasPrefix(raw, "-") {
+        return nil, errors.New("mine requires --gpu with an NVIDIA GPU UUID")
+    }
+    ids := strings.Split(raw, ",")
+    seen := make(map[string]bool)
+    for i, id := range ids {
+        if !miningUUID.MatchString(id) {
+            return nil, fmt.Errorf("--gpu entry %d must be a full NVIDIA GPU UUID with the GPU- prefix", i+1)
+        }
+        key := strings.ToLower(id)
+        if key == "gpu-00000000-0000-0000-0000-000000000000" {
+            return nil, fmt.Errorf("--gpu entry %d must be a nonzero NVIDIA GPU UUID", i+1)
+        }
+        if seen[key] {
+            return nil, fmt.Errorf("--gpu entry %d duplicates an earlier NVIDIA GPU UUID", i+1)
+        }
+        seen[key] = true
+    }
+    return ids, nil
 }
 
 func readPacket(input io.Reader) (*blockPacket, error) {
@@ -48,7 +84,14 @@ func runClient(ctx context.Context, args []string) (err error) {
         return errors.New("choose status, node, mine, import or export")
     }
     cmd := args[0]
+    switch cmd {
+    case "status", "node", "mine", "import", "export":
+    default:
+        return errors.New("unknown command. Choose status, node, mine, import or export")
+    }
     flags := flag.NewFlagSet("RasterChain "+cmd, flag.ContinueOnError)
+    flags.SetOutput(io.Discard)
+    supervised := flags.Bool("parent-pipe", false, "stop the child node when the desktop control pipe closes")
     var peers peerList
     flags.Var(&peers, "peer", "explicit RasterChain enode (repeat for more peers)")
     listen := flags.String("listen", "", "local IP:port for incoming RasterChain peers")
@@ -58,13 +101,65 @@ func runClient(ctx context.Context, args []string) (err error) {
     gpu := flags.String("gpu", "", "comma-separated NVIDIA GPU UUIDs")
     payout := flags.String("beneficiary", "", "public XRC payout address")
     pooled := flags.Bool("pool", false, "join the native cooperative reward pool")
-    cutoff := flags.Int("cutoff", 84, "device temperature cutoff in Celsius, maximum 84")
+    cutoff := flags.String("cutoff", "84", "device temperature cutoff in Celsius, maximum 84")
     if err := flags.Parse(args[1:]); err != nil {
-        return err
+        if errors.Is(err, flag.ErrHelp) {
+            flags.SetOutput(os.Stderr)
+            flags.Usage()
+            return err
+        }
+        if peers.err != nil {
+            return peers.err
+        }
+        if name, ok := strings.CutPrefix(err.Error(), "flag needs an argument: -"); ok && flags.Lookup(name) != nil {
+            if name == "peer" {
+                return errors.New(missingPeerValue)
+            }
+            return fmt.Errorf("--%s requires a value", name)
+        }
+        return errors.New("invalid command options. Use --help for the available options")
     }
-    if flags.NArg() != 0 || (cmd != "mine" && (*gpu != "" || *payout != "" || *pooled)) {
-        return errors.New("unexpected arguments or mining options without the mine command")
+    if *supervised {
+        if cmd != "node" && cmd != "mine" {
+            return errors.New("--parent-pipe requires node or mine")
+        }
+        info, err := os.Stdin.Stat()
+        if err != nil || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
+            return errors.New("missing desktop control pipe")
+        }
+        child, cancel := context.WithCancel(ctx)
+        defer cancel()
+        go func() {
+            var stop [1]byte
+            _, _ = os.Stdin.Read(stop[:])
+            cancel()
+        }()
+        ctx = child
     }
+    if cmd == "mine" && strings.HasPrefix(*payout, "-") {
+        return errors.New("--beneficiary requires a public XRC receiving address")
+    }
+    if cmd == "mine" && strings.HasPrefix(*gpu, "-") {
+        return errors.New("--gpu requires a full NVIDIA GPU UUID")
+    }
+    if flags.NArg() != 0 {
+        return errors.New("unexpected positional arguments. Provide values using the named options")
+    }
+    if cmd != "mine" {
+        var miningOption bool
+        flags.Visit(func(option *flag.Flag) {
+            switch option.Name {
+            case "beneficiary", "gpu", "pool", "cutoff":
+                miningOption = true
+            }
+        })
+        if miningOption {
+            return errors.New("--beneficiary, --gpu, --pool and --cutoff require the mine command")
+        }
+    }
+    var gpuIDs []string
+    var payoutAddress common.Address
+    var cutoffC int64
     switch cmd {
     case "status":
         if *dir == "" {
@@ -78,16 +173,30 @@ func runClient(ctx context.Context, args []string) (err error) {
             })
         }
     case "mine":
-        if *gpu == "" || !common.IsHexAddress(*payout) || !rewardOwner(common.HexToAddress(*payout)) ||
-            *cutoff < 2 || *cutoff > 84 {
-            return errors.New("mine requires --gpu, a valid --beneficiary and a cutoff from 2 to 84")
+        if strings.TrimSpace(*payout) == "" {
+            return errors.New("mine requires --beneficiary with a public XRC receiving address")
         }
-    case "node", "import", "export":
-    default:
-        return fmt.Errorf("unknown command %q", cmd)
+        if !common.IsHexAddress(*payout) {
+            return errors.New("--beneficiary must be a public XRC receiving address with 40 hexadecimal digits")
+        }
+        payoutAddress = common.HexToAddress(*payout)
+        if !rewardOwner(payoutAddress) {
+            return errors.New("--beneficiary must use a nonzero, non-reserved XRC receiving address")
+        }
+        gpuIDs, err = miningGPUList(*gpu)
+        if err != nil {
+            return err
+        }
+        cutoffC, err = strconv.ParseInt(*cutoff, 0, strconv.IntSize)
+        if err != nil || cutoffC < 2 || cutoffC > 84 {
+            return errors.New("--cutoff must be a whole number from 2 to 84 Celsius")
+        }
     }
     if *dir == "" {
         return errors.New("provide --datadir for the node archive")
+    }
+    if (cmd == "node" || cmd == "mine") && len(peers.values) == 0 && *listen == "" {
+        return errors.New("provide a RasterChain --peer or --listen address")
     }
     root, err := filepath.Abs(*dir)
     if err != nil {
@@ -121,10 +230,7 @@ func runClient(ctx context.Context, args []string) (err error) {
         }
         return rlp.Encode(os.Stdout, packet)
     }
-    if len(peers) == 0 && *listen == "" {
-        return errors.New("provide a RasterChain --peer or --listen address")
-    }
-    server, err := startPeers(ctx, e, filepath.Join(root, opening.hash.Hex()), *listen, peers)
+    server, err := startPeers(ctx, e, filepath.Join(root, opening.hash.Hex()), *listen, peers.values)
     if err != nil {
         return err
     }
@@ -137,6 +243,7 @@ func runClient(ctx context.Context, args []string) (err error) {
             return err
         }
         defer closeRPC()
+        log.Print("Local RPC ready")
     }
     if cmd == "node" {
         <-ctx.Done()
@@ -152,12 +259,16 @@ func runClient(ctx context.Context, args []string) (err error) {
         case <-tick.C:
         }
     }
-    e.miner, err = openGPUMiner(ctx, strings.Split(*gpu, ","), filepath.Join(root, "dataset"), *cutoff)
+    log.Print("Preparing GPU dataset")
+    e.miner, err = openGPUMiner(ctx, gpuIDs, filepath.Join(root, "dataset"), int(cutoffC))
     if err != nil {
         return err
     }
     defer e.miner.Close()
-    return e.mine(ctx, common.HexToAddress(*payout), *pooled)
+    if err := e.mine(ctx, payoutAddress, *pooled); err != context.Canceled {
+        return err
+    }
+    return nil
 }
 
 func main() {
@@ -165,7 +276,7 @@ func main() {
     ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
     err := runClient(ctx, os.Args[1:])
     cancel()
-    if err != nil && !errors.Is(err, flag.ErrHelp) && !errors.Is(err, context.Canceled) {
+    if err != nil && !errors.Is(err, flag.ErrHelp) {
         log.Print(err)
         os.Exit(1)
     }

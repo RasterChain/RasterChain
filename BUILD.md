@@ -1,0 +1,34 @@
+# Building RasterChain
+
+The build uses a separate Core-Geth source checkout, a pinned native dependency archive and a Go module cache. The build script applies a Go overlay to the state processor and fork choice. It leaves the Core-Geth checkout intact.
+
+## Dependencies
+
+- Go 1.26, Python 3.14, a C11 compiler, a C++14 compiler and an archive utility.
+- [Core-Geth 1.13.0](https://gitlab.com/ethereumclassic/core-geth/-/commit/85093c8531f4a3028244e27f9f15a858737f7ab5) at commit `85093c8531f4a3028244e27f9f15a858737f7ab5`, checked out with LF line endings.
+- [Native source archive](https://codeload.github.com/chfast/ethash/tar.gz/e3e002ecc25ca699349aa62fa38e7b7cc5f653af) with SHA-256 `a17db4e422a8ec6b64d5a665131f97d304481da29de44316359f20247fccebd6`.
+- The GPU build for Linux links to the OpenCL loader. The Windows cross-build uses LLVM-MinGW UCRT, llvm-ar and llvm-dlltool. Runtime GPU support requires the vendor OpenCL driver.
+
+## Build commands
+
+Run from the repository root. Set `CORE` to the absolute Core-Geth checkout path, `REFERENCE` to the archive path and `CACHE` to the Go module cache. Supply a populated cache using the pinned [module file](tools/launchcheck/desktop.mod) and [checksums](tools/launchcheck/desktop.sum). With a new cache, prepare the dependencies before the offline build.
+
+```sh
+ROOT="$PWD"
+(cd "$CORE" && GOMODCACHE="$CACHE" go mod download -modfile="$ROOT/tools/launchcheck/desktop.mod")
+python3.14 tools/launchcheck/client_build.py "$CORE" dist/server --reference "$REFERENCE" --module-cache "$CACHE" --target linux-amd64
+python3.14 tools/launchcheck/client_build.py "$CORE" dist/linux --reference "$REFERENCE" --module-cache "$CACHE" --target linux-amd64 --gpu
+```
+
+For Windows x64, set `LLVM` to the bin directory of the Linux-hosted LLVM-MinGW toolchain. The compatibility header provides the case-sensitive spelling used by EVMC.
+
+```sh
+mkdir -p dist/include
+printf '#include <windows.h>\n' > dist/include/Windows.h
+export CC="$LLVM/x86_64-w64-mingw32-clang" CXX="$LLVM/x86_64-w64-mingw32-clang++"
+export DLLTOOL="$LLVM/llvm-dlltool" AR="$LLVM/llvm-ar"
+export CGO_CPPFLAGS="-I$PWD/dist/include" CGO_LDFLAGS="-O2 -g0 -static" SOURCE_DATE_EPOCH=0
+python3.14 tools/launchcheck/client_build.py "$CORE" dist/windows --reference "$REFERENCE" --module-cache "$CACHE" --target windows-amd64 --gpu
+```
+
+The executables are `RasterChain` on Linux and `RasterChain.exe` on Windows. Each build embeds the network settings in [ops](ops/). The [upstream license files](licenses/) accompany distributions.

@@ -1,0 +1,10 @@
+{
+  "publicAddress": "0xeBA9F25bc24d0AAe71Dc36A8d1867c03F225169E",
+  "beneficiary": "founder",
+  "perCanonicalRewardBlockWei": "2000000000000000000",
+  "premineWei": "0",
+  "extraTransferFeeWei": "0",
+  "ownerConfirmed": true,
+  "independentControlVerified": false,
+  "releaseApproved": false
+}

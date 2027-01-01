@@ -1,0 +1,20 @@
+{
+  "name": "RasterChain",
+  "symbol": "XRC",
+  "decimals": 18,
+  "mainnet": {
+    "chainId": 45780,
+    "chainIdHex": "0xb2d4",
+    "chainIdDecision": "owner-confirmed",
+    "peerNetworkId": 45780,
+    "genesisHash": "0xa985b5600739efbcbf66ae28f0d80a99be407e1610acc463a15b3b3a9af2d5fb",
+    "asertHalfLifeSeconds": 600,
+    "rpcUrl": null,
+    "explorerUrl": null
+  },
+  "testOnlyChainIds": [
+    65249,
+    65250,
+    65251
+  ]
+}

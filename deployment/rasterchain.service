@@ -1,0 +1,25 @@
+[Unit]
+Description=RasterChain archive node
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=true
+StateDirectory=rasterchain
+StateDirectoryMode=0700
+ExecStart=/opt/rasterchain/bin/rasterchain node --datadir /var/lib/rasterchain --listen 0.0.0.0:30303 --rpc 127.0.0.1:8545
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=90
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

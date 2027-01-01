@@ -79,7 +79,7 @@ func (e *rasterEngine) search(ctx context.Context, p *types.Header, work *types.
             }
         }
     }()
-    nonce, mix, err := e.miner.Search(active, h.Number.Uint64(), id, bound)
+    nonce, mix, err := e.miner.Search(active, h.Number.Uint64(), id, bound, w.target)
     if current := e.miningReady(p); current != nil {
         return nil, false, current
     }
@@ -190,7 +190,7 @@ func (e *rasterEngine) mineHeight(ctx context.Context, payee common.Address, poo
     }
 }
 
-func (e *rasterEngine) mine(ctx context.Context, payee common.Address, pooled bool) error {
+func (e *rasterEngine) mine(ctx context.Context, payee common.Address, pooled, reportMining bool) error {
     if !rewardOwner(payee) || e.miner == nil {
         return errors.New("mining requires a payout address and selected GPUs")
     }
@@ -198,6 +198,11 @@ func (e *rasterEngine) mine(ctx context.Context, payee common.Address, pooled bo
         return err
     }
     log.Print("GPU worker ready")
+    if reportMining {
+        reporting, stop := context.WithCancel(ctx)
+        defer stop()
+        e.miner.attempts = startAttemptReports(reporting, pooled)
+    }
     for ctx.Err() == nil {
         err := e.mineHeight(ctx, payee, pooled)
         if err != nil && !errors.Is(err, errStaleWork) {

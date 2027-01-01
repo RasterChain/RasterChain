@@ -104,6 +104,10 @@ func runClient(ctx context.Context, args []string) (err error) {
     pooled := flags.Bool("pool", true, "share eligible work through RasterPool (use --solo for solo mining)")
     solo := flags.Bool("solo", false, "mine solo and keep the strong reward on your winning blocks")
     cutoff := flags.String("cutoff", "84", "device temperature cutoff in Celsius, maximum 84")
+    var reportMining bool
+    if cmd == "mine" {
+        flags.BoolVar(&reportMining, "report-mining", false, "send per-minute attempts, mode and strong result statistics with a random session ID to explorer.rasterchain.org (server sees your IP)")
+    }
     if err := flags.Parse(args[1:]); err != nil {
         if errors.Is(err, flag.ErrHelp) {
             flags.SetOutput(os.Stderr)
@@ -289,7 +293,7 @@ func runClient(ctx context.Context, args []string) (err error) {
         return err
     }
     defer e.miner.Close()
-    if err := e.mine(ctx, payoutAddress, *pooled); err != context.Canceled {
+    if err := e.mine(ctx, payoutAddress, *pooled, reportMining); err != context.Canceled {
         return err
     }
     return nil

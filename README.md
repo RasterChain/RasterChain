@@ -8,13 +8,13 @@ RasterChain is a proof-of-work network. Its native currency is **XRC**. You can 
 
 | What you want to do | Download |
 | --- | --- |
-| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.3/RasterChain-windows-amd64.zip) |
-| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.3/RasterChain-linux-amd64.zip) |
-| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.3/RasterChain-archive-linux-amd64.zip) |
+| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.4/RasterChain-windows-amd64.zip) |
+| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.4/RasterChain-linux-amd64.zip) |
+| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.4/RasterChain-archive-linux-amd64.zip) |
 
 These are command-line programs. Open a terminal in the extracted folder so you can see startup messages. The graphical app is maintained separately as [Desktop](https://github.com/RasterChain/Desktop).
 
-The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.3/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
+The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.4/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
 
 ## Run a node
 
@@ -70,6 +70,14 @@ The miner waits for a synchronized peer, then builds a dataset of about 2 GiB on
 **RasterPool is the default.** Running an existing mining command without a mode flag now shares the 6 XRC strong reward from pooled blocks according to eligible work. To keep mining solo, append `--solo` before restarting. The global weak reward applies in both modes.
 
 For scripts that also run on older clients, use `--pool` for RasterPool or `--pool=false` for Solo. Use only one mode flag. Stop the miner before switching modes and check the reward mode in the startup log on this version.
+
+### Optional mining statistics
+
+To share statistics for one run, append `--report-mining` to your usual `mine` command. Sharing is off by default. Restart without the flag to stop sharing. No account or separate pool registration is required.
+
+About once a minute, the miner sends completed GPU attempts, the expected and observed number of strong results, elapsed seconds, mode, chain ID, a sequence number and a random session ID to https://explorer.rasterchain.org/api/v1/mining-report. The server sees the connection IP. Reports contain no wallet address or GPU identifiers. The explorer retains only the latest interval per active session for up to 150 seconds in memory.
+
+Completed attempts include stale results and results discarded after another GPU finds a candidate. Strong results are target matches, not guaranteed block wins. Reports are voluntary, unverified and independent of rewards. The explorer cannot count attempts from clients that do not report.
 
 ## Common problems
 

@@ -42,3 +42,14 @@ python3.14 tools/launchcheck/client_build.py "$CORE" dist/windows --reference "$
 ```
 
 The server build is in `dist/server`, the Linux GPU build in `dist/linux` and the Windows GPU build in `dist/windows`. The executables are `RasterChain` on Linux and `RasterChain.exe` on Windows. Each build embeds the network settings in [ops](ops/). The [upstream license files](licenses/) accompany distributions.
+
+## Desktop-compatible release
+
+Only use schema 1 when Mainnet 45780, the data directory format, Desktop launch flags, control pipe and optional reporting behavior remain compatible. Build all three clients from the same clean commit. Prepare the release in a new directory.
+
+```sh
+git archive --format=zip --output=dist/RasterChain-source.zip HEAD
+python3.14 tools/launchcheck/package_release.py dist dist/RasterChain-source.zip dist/Upload
+```
+
+The manifest identifies the uncompressed Windows and Linux mining clients. SHA256SUMS covers the manifest and all four ZIPs. The Linux archive server is excluded from Desktop selection. Verify the tag matches the manifest version and the binary's `--version`. Attach all six files to a draft before publishing a stable immutable GitHub release. Confirm the official latest release API shows the expected tag, immutability and asset digests. Standalone clients remain manually managed.

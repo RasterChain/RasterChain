@@ -22,6 +22,7 @@ import (
     "github.com/ethereum/go-ethereum/rlp"
 )
 
+const clientVersion = "1.0.5"
 const missingPeerValue = "--peer requires a RasterChain enode. In PowerShell, set $peer before using it"
 
 var miningUUID = regexp.MustCompile(`^GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
@@ -80,6 +81,10 @@ func readPacket(input io.Reader) (*blockPacket, error) {
 }
 
 func runClient(ctx context.Context, args []string) (err error) {
+    if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
+        _, err := fmt.Fprintln(os.Stdout, "RasterChain v"+clientVersion)
+        return err
+    }
     if len(args) == 0 {
         return errors.New("choose status, node, mine, import or export")
     }

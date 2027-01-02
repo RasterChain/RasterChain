@@ -22,7 +22,7 @@ import (
     "github.com/ethereum/go-ethereum/rlp"
 )
 
-const clientVersion = "1.0.5"
+const clientVersion = "1.0.6"
 const missingPeerValue = "--peer requires a RasterChain enode. In PowerShell, set $peer before using it"
 
 var miningUUID = regexp.MustCompile(`^GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
@@ -265,8 +265,13 @@ func runClient(ctx context.Context, args []string) (err error) {
     }
     log.Printf("Node chain=%d genesis=%s head=%d peer=%s listen=%s", openingChainID, e.genesis,
         e.chain.CurrentBlock().Number.Uint64(), server.Self().URLv4(), server.ListenAddr)
+    var display *miningStatus
     if *endpoint != "" {
-        closeRPC, err := startRPC(ctx, e, *endpoint)
+        if cmd == "mine" && *supervised {
+            display = newMiningStatus(ctx, gpuIDs)
+            defer display.close()
+        }
+        closeRPC, err := startRPC(ctx, e, *endpoint, display)
         if err != nil {
             return err
         }
@@ -282,15 +287,11 @@ func runClient(ctx context.Context, args []string) (err error) {
     } else {
         log.Print("Mining reward mode: Solo")
     }
-    log.Print("Miner waiting for the opening time and a synchronized peer")
-    tick := time.NewTicker(500*time.Millisecond)
-    defer tick.Stop()
-    for time.Now().Unix() < openingUnix || !e.hasSyncedPeer() {
-        select {
-        case <-ctx.Done():
-            return nil
-        case <-tick.C:
-        }
+    if e.waitForMiningPeer(ctx) != nil {
+        return nil
+    }
+    if display != nil {
+        display.stopWaiting()
     }
     log.Print("Preparing GPU dataset")
     e.miner, err = openGPUMiner(ctx, gpuIDs, filepath.Join(root, "dataset"), int(cutoffC))
@@ -298,6 +299,9 @@ func runClient(ctx context.Context, args []string) (err error) {
         return err
     }
     defer e.miner.Close()
+    if display != nil {
+        display.attach(e.miner)
+    }
     if err := e.mine(ctx, payoutAddress, *pooled, reportMining); err != context.Canceled {
         return err
     }

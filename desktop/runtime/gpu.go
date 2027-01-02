@@ -38,6 +38,49 @@ type gpuMiner struct {
 	attempts *attemptCounter
 }
 
+func miningDeviceID(id string) string {
+	if !gpuUUID.MatchString(id) {
+		return ""
+	}
+	return "GPU-" + strings.ToLower(id[4:])
+}
+
+func readWaitingMiningDevices(ctx context.Context) map[string]miningDeviceReading {
+	r, err := readNVIDIA(ctx, exec.CommandContext)
+	if err != nil {
+		return nil
+	}
+	readings := make(map[string]miningDeviceReading, len(r.lanes))
+	for id, lane := range r.lanes {
+		if lane.hasTemp {
+			readings[id] = miningDeviceReading{temperature: lane.temp, sample: lane.sample}
+		}
+	}
+	return readings
+}
+
+// Observe the guarded rig without invoking Stats or safe, which can revoke a lease.
+func (g *gpuMiner) miningReadings(now time.Time) map[string]miningDeviceReading {
+	r := g.session.rig
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	readings := make(map[string]miningDeviceReading, len(g.ids))
+	for _, id := range g.ids {
+		lane := r.lanes[id]
+		fresh := lane.hasTemp && !now.Before(lane.sample) && now.Sub(lane.sample) < rigSampleLimit
+		reading := miningDeviceReading{
+			completed: lane.completed.Uint64(),
+			paused: g.ctx.Err() != nil || !lane.selected || lane.paused != "" ||
+				!fresh || lane.temp >= lane.LimitC || lane.stop != nil && !now.Before(lane.lease.Deadline),
+		}
+		if fresh {
+			reading.temperature, reading.sample = lane.temp, lane.sample
+		}
+		readings[id] = reading
+	}
+	return readings
+}
+
 // The caller must check the launch guard and operator opt-in before opening.
 // No GPU context, dataset or work is started by inventory or polling.
 func openGPUMiner(ctx context.Context, ids []string, cacheDir string, cutoff int) (*gpuMiner, error) {
@@ -47,11 +90,8 @@ func openGPUMiner(ctx context.Context, ids []string, cacheDir string, cutoff int
 	g := &gpuMiner{dir: cacheDir}
 	seen := make(map[string]bool)
 	for _, id := range ids {
-		if !gpuUUID.MatchString(id) {
-			return nil, errRigInput
-		}
-		id = "GPU-" + strings.ToLower(id[4:])
-		if seen[id] || id == "GPU-00000000-0000-0000-0000-000000000000" {
+		id = miningDeviceID(id)
+		if id == "" || seen[id] || id == "GPU-00000000-0000-0000-0000-000000000000" {
 			return nil, errRigInput
 		}
 		g.ids = append(g.ids, id)

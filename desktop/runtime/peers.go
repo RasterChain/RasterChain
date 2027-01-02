@@ -316,6 +316,16 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 				if len(pending) != 0 {
 					return errRasterPeer
 				}
+				// During catch-up overlap one network round trip with local
+				// verification. The response cannot be consumed before this
+				// import succeeds. A bad parent still closes the peer.
+				if child.Height < remote.tip.Height && child.Height > e.chain.CurrentBlock().Number.Uint64() {
+					pending = []rasterTip{child}
+					if err := p2p.Send(rw, rasterPull, pending); err != nil {
+						return err
+					}
+					sent = time.Now()
+				}
 				if e.chain.GetBlock(child.Hash, child.Height) == nil {
 					if err := e.importBlock(&packet); err != nil {
 						return err

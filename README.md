@@ -8,13 +8,13 @@ RasterChain is a proof-of-work network. Its native currency is **XRC**. You can 
 
 | What you want to do | Download |
 | --- | --- |
-| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-windows-amd64.zip) |
-| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-linux-amd64.zip) |
-| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-archive-linux-amd64.zip) |
+| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.6/RasterChain-windows-amd64.zip) |
+| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.6/RasterChain-linux-amd64.zip) |
+| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.6/RasterChain-archive-linux-amd64.zip) |
 
 These are command-line programs. Open a terminal in the extracted folder so you can see startup messages. The graphical app is maintained separately as [Desktop](https://github.com/RasterChain/Desktop).
 
-The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
+The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.6/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
 
 ## Checking and updating your version
 
@@ -86,6 +86,12 @@ To share statistics for one run, append `--report-mining` to your usual `mine` c
 About once a minute, the miner sends completed GPU attempts, the expected and observed number of strong results, elapsed seconds, mode, chain ID, a sequence number and a random session ID to https://explorer.rasterchain.org/api/v1/mining-report. The server sees the connection IP. Reports contain no wallet address or GPU identifiers. The explorer retains only the latest interval per active session for up to 150 seconds in memory.
 
 Completed attempts include stale results and results discarded after another GPU finds a candidate. Strong results are target matches, not guaranteed block wins. Reports are voluntary, unverified and independent of rewards. The explorer cannot count attempts from clients that do not report.
+
+### Sync and live mining status
+
+Mining waits until a peer confirms the same verified chain head. During a first sync, compare the local block and peer target in the log. If the local block keeps rising, leave the node running. If there are no peers, check your configured RasterChain peer and network connection. A temporary loss of sync makes the miner wait for a matching head again. A GPU safety stop still requires attention.
+
+Desktop can read a local temperature for each selected GPU while sync is in progress. During mining, the displayed rate comes from completed GPU work over elapsed time. A missing or expired reading is unavailable. These local readings do not require optional statistics sharing.
 
 ## Common problems
 

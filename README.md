@@ -6,15 +6,19 @@ RasterChain is a proof-of-work network. Its native currency is **XRC**. You can 
 
 ## Choose your download
 
-| What you want to do | Download |
+For a wallet and graphical mining controls, use [Desktop releases](https://github.com/RasterChain/Desktop/releases). For the command line, open [CLI releases](https://github.com/RasterChain/RasterChain/releases), find the release marked **Latest** and expand **Assets**.
+
+| Platform and use | File |
 | --- | --- |
-| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.7/RasterChain-windows-amd64.zip) |
-| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.7/RasterChain-linux-amd64.zip) |
-| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.7/RasterChain-archive-linux-amd64.zip) |
+| Windows x64 node or NVIDIA miner | `RasterChain-windows-amd64.zip` |
+| Linux x64 node or NVIDIA miner | `RasterChain-linux-amd64.zip` |
+| Linux x64 archive server without mining | `RasterChain-archive-linux-amd64.zip` |
 
-These are command-line programs. Open a terminal in the extracted folder so you can see startup messages. The graphical app is maintained separately as [Desktop](https://github.com/RasterChain/Desktop).
+Download your ZIP and `SHA256SUMS` from the same release. The source archives and Desktop compatibility manifest are not needed to run the CLI.
 
-The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.7/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
+Before extracting, compare the SHA-256 hash with the line for that exact filename in `SHA256SUMS`. In PowerShell, run `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, run `sha256sum RasterChain-linux-amd64.zip` or substitute the archive server filename. If the hashes differ, stop and download the files again.
+
+Extract the full ZIP into a new folder. Open a terminal there to run the client. The binaries are unsigned.
 
 ## Checking and updating your version
 

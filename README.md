@@ -8,13 +8,13 @@ RasterChain is a proof-of-work network. Its native currency is **XRC**. You can 
 
 | What you want to do | Download |
 | --- | --- |
-| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.6/RasterChain-windows-amd64.zip) |
-| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.6/RasterChain-linux-amd64.zip) |
-| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.6/RasterChain-archive-linux-amd64.zip) |
+| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.7/RasterChain-windows-amd64.zip) |
+| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.7/RasterChain-linux-amd64.zip) |
+| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.7/RasterChain-archive-linux-amd64.zip) |
 
 These are command-line programs. Open a terminal in the extracted folder so you can see startup messages. The graphical app is maintained separately as [Desktop](https://github.com/RasterChain/Desktop).
 
-The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.6/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
+The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.7/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
 
 ## Checking and updating your version
 
@@ -25,6 +25,21 @@ Desktop manages its own CLI. Compatible versions of Desktop can download a verif
 For a standalone CLI, verify the ZIP with SHA256SUMS, extract it to a fresh directory and switch after the current process exits. Keep your data directory. The Desktop compatibility manifest is for automated updates and does not need to be installed manually.
 
 ## Run a node
+
+### Peer discovery and bulk sync
+
+The official archive address below also selects a second RasterChain bootstrap on TCP 30304. Both currently run on the same host. You can instead pass one or more independent RasterChain addresses with repeated `--peer` options. Use the full public enode address for each. Only RasterChain peers with the matching chain, network and genesis participate in sync. Do not use Ethereum or Ethereum Classic peers.
+
+Compatible peers exchange recently observed public listener addresses and retrieve up to 64 consecutive blocks per request. Larger blocks or proof-heavy ranges use smaller responses. Older peers still work one block at a time. Your node checks every block, proof and state transition locally. A small cache of connected peer addresses allows reconnection after a restart.
+
+To serve other nodes, add `--listen 0.0.0.0:30303` to a CLI node or mining command. Without this option the CLI makes outbound connections only. Desktop enables incoming connections by default, with an opt-out under **Node**. A listener can be announced to connected peers. Other users still need a reachable TCP port. Neither the CLI nor Desktop changes your router or firewall. Keep wallet RPC on loopback.
+
+The second bootstrap can also be specified directly.
+
+```text
+enode://6a5f38eece9257d2347d3133bca0ffc50a486d75fb05f4f8c0f55d7409eb59de944910b480da7c1279e9c6817408f2922f7ac638dd5c4cc7c758d79aeca8123a@15.235.162.235:30304?discport=0
+```
+
 
 A node checks and stores blocks. It can run without mining. Use a dedicated data directory with space for the growing archive. If you're here to mine, you can [skip directly to mining](#mine). The miner starts its own node.
 

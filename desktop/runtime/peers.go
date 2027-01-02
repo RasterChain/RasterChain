@@ -1,5 +1,5 @@
-// Private review candidate. Only the RasterChain protocol is negotiated.
-// Discovery, DNS dial targets, NAT mapping and upstream ETH sync stay off.
+// Only RasterChain protocols are negotiated. Peer exchange lives inside the
+// authenticated v2 session. No upstream discovery, DNS seeds or NAT mapping.
 package main
 
 import (
@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -34,6 +35,13 @@ const (
 	rasterMessages
 )
 
+const (
+	rasterRange = rasterMessages + iota
+	rasterBatch
+	rasterPeers
+	rasterV2Messages
+)
+
 var errRasterPeer = errors.New("invalid RasterChain peer or archive message")
 
 type rasterTip struct {
@@ -54,7 +62,10 @@ type rasterMatch struct {
 
 type peerProgress struct {
 	start, target uint64
-	pulling bool
+	pulling       bool
+	height        uint64
+	version       uint
+	connected     time.Time
 }
 
 func (e *rasterEngine) peerStatus() rasterHello {
@@ -85,7 +96,7 @@ func (e *rasterEngine) hasSyncedPeer() bool {
 }
 
 // Offer progressively older canonical parents down to genesis. Once a
-// branch is selected, request only the child of the last verified block,
+// branch is selected, continue from the last verified block,
 // even if that branch has not overtaken our own cumulative work yet.
 func (e *rasterEngine) parents(remote rasterTip) []rasterTip {
 	n := e.chain.CurrentBlock().Number.Uint64()
@@ -106,7 +117,7 @@ func (e *rasterEngine) parents(remote rasterTip) []rasterTip {
 	}
 }
 
-func (e *rasterEngine) serveChild(rw p2p.MsgReadWriter, raw []byte) error {
+func (e *rasterEngine) serveChild(rw p2p.MsgReadWriter, raw []byte, batch bool) error {
 	var parents []rasterTip
 	if rlp.DecodeBytes(raw, &parents) != nil || len(parents) == 0 || len(parents) > 65 {
 		return errRasterPeer
@@ -128,6 +139,9 @@ func (e *rasterEngine) serveChild(rw p2p.MsgReadWriter, raw []byte) error {
 		if err != nil || len(data) > maxPacketBytes {
 			return errRasterPeer
 		}
+		if batch {
+			return e.serveRange(rw, packet, data)
+		}
 		return rw.WriteMsg(p2p.Msg{Code: rasterBlock, Size: uint32(len(data)), Payload: bytes.NewReader(data)})
 	}
 	return p2p.Send(rw, rasterChanged, e.peerStatus())
@@ -142,9 +156,11 @@ func rasterFrameLimit(code uint64) uint32 {
 	switch code {
 	case rasterSignedTx:
 		return 128 << 10
+	case rasterBatch:
+		return maxBatchBytes
 	case rasterBlock, rasterWeak:
 		return maxPacketBytes
-	case rasterStatus, rasterChanged, rasterPull:
+	case rasterStatus, rasterChanged, rasterPull, rasterRange, rasterPeers:
 		return 4096
 	}
 	return 0
@@ -190,7 +206,11 @@ func readRasterFrames(ctx context.Context, rw p2p.MsgReadWriter, frames chan<- r
 	}
 }
 
-func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgReadWriter) error {
+func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgReadWriter, version uint) error {
+	if e.book.blockedID(peer.ID()) {
+		return errRasterPeer
+	}
+	defer e.book.remove(peer)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	frames := make(chan rasterFrame)
@@ -230,9 +250,19 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	var remote, match rasterMatch
-	var progress peerProgress
+	progress := peerProgress{version: version, connected: time.Now()}
+	var shared time.Time
 	defer e.activePeers.Delete(peer)
 	var pending []rasterTip
+	var requestedBatch bool
+	request := func() error {
+		requestedBatch = version == 2 && len(pending) > 0 && pending[0].Height < remote.tip.Height-1
+		code := uint64(rasterPull)
+		if requestedBatch {
+			code = rasterRange
+		}
+		return p2p.Send(rw, code, pending)
+	}
 	var sent time.Time
 	var outgoing chan announcement
 	last := time.Now()
@@ -250,12 +280,24 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 			}
 		case <-tick.C:
 			if time.Since(last) > 15*time.Second || (len(pending) > 0 && time.Since(sent) > 30*time.Second) {
+				log.Printf("Peer %.12s timed out: last status %s ago, waiting for blocks=%t", peer.ID().String(), time.Since(last).Round(time.Second), len(pending) > 0)
 				return errRasterPeer
 			}
 			if err := p2p.Send(rw, rasterStatus, e.peerStatus()); err != nil {
 				return err
 			}
+			if version == 2 && !remote.at.IsZero() && time.Since(shared) >= 30*time.Second {
+				if err := p2p.Send(rw, rasterPeers, e.book.announce(peer)); err != nil {
+					return err
+				}
+				shared = time.Now()
+			}
 		case <-changed:
+			// A periodic status suffices while catching up. Announce new
+			// blocks immediately near the tip, including local mining.
+			if len(pending) > 0 && e.chain.CurrentBlock().Number.Uint64()+1 < remote.tip.Height {
+				continue
+			}
 			if err := p2p.Send(rw, rasterStatus, e.peerStatus()); err != nil {
 				return err
 			}
@@ -278,14 +320,34 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 					pending = nil
 				}
 				if outgoing == nil {
+					log.Printf("Connected to RasterChain peer %.12s (v%d, block %d)", peer.ID().String(), version, h.Head.Height)
+					defer func() {
+						if ctx.Err() == nil {
+							log.Printf("Disconnected from RasterChain peer %.12s at local block %d", peer.ID().String(), e.chain.CurrentBlock().Number.Uint64())
+						}
+					}()
 					// The dispatcher skips full queues. Socket writes run only
 					// in this peer's loop, never in the announcing goroutine.
 					outgoing = make(chan announcement, 4)
 					relay := e.outgoing.Subscribe(outgoing)
 					defer relay.Unsubscribe()
+					if version == 2 {
+						if err := p2p.Send(rw, rasterPeers, e.book.announce(peer)); err != nil {
+							return err
+						}
+						shared = time.Now()
+					}
 				}
 				last = time.Now()
 				remote = rasterMatch{h.Head, last}
+				progress.height = h.Head.Height
+			case rasterPeers:
+				if version != 2 {
+					return errRasterPeer
+				}
+				if err := e.book.receive(peer, f.data); err != nil {
+					return err
+				}
 			case rasterSignedTx:
 				var tx types.Transaction
 				if tx.UnmarshalBinary(f.data) == nil {
@@ -296,10 +358,24 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 				if rlp.DecodeBytes(f.data, &weak) == nil {
 					_ = e.queueWeak(&weak)
 				}
-			case rasterPull:
-				if err := e.serveChild(rw, f.data); err != nil {
+			case rasterPull, rasterRange:
+				if f.code == rasterRange && version != 2 {
+					return errRasterPeer
+				}
+				if err := e.serveChild(rw, f.data, f.code == rasterRange); err != nil {
 					return err
 				}
+			case rasterBatch:
+				if version != 2 || !requestedBatch || len(pending) == 0 {
+					return errRasterPeer
+				}
+				next, err := e.acceptRange(ctx, rw, f.data, pending)
+				if err != nil {
+					return err
+				}
+				child = next
+				pending = nil
+				last = time.Now()
 			case rasterBlock:
 				var packet blockPacket
 				if len(pending) == 0 || rlp.DecodeBytes(f.data, &packet) != nil || packet.Block == nil ||
@@ -319,9 +395,9 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 				// During catch-up overlap one network round trip with local
 				// verification. The response cannot be consumed before this
 				// import succeeds. A bad parent still closes the peer.
-				if child.Height < remote.tip.Height && child.Height > e.chain.CurrentBlock().Number.Uint64() {
+				if child.Height < remote.tip.Height && child.Height > e.chain.CurrentBlock().Number.Uint64() && !e.preferFast(version, remote.tip.Height) {
 					pending = []rasterTip{child}
-					if err := p2p.Send(rw, rasterPull, pending); err != nil {
+					if err := request(); err != nil {
 						return err
 					}
 					sent = time.Now()
@@ -350,19 +426,19 @@ func (e *rasterEngine) runPeer(ctx context.Context, peer *p2p.Peer, rw p2p.MsgRe
 			e.synced.Add(-1)
 		}
 		counted = ready
-		if len(pending) == 0 && remote.tip.Height != 0 && e.chain.GetBlock(remote.tip.Hash, remote.tip.Height) == nil {
+		if len(pending) == 0 && remote.tip.Height != 0 && !e.preferFast(version, remote.tip.Height) && e.chain.GetBlock(remote.tip.Hash, remote.tip.Height) == nil {
 			if child.Height != 0 && child.Height < remote.tip.Height {
 				pending = []rasterTip{child}
 			} else {
 				pending = e.parents(remote.tip)
 			}
 			sent = time.Now()
-			if err := p2p.Send(rw, rasterPull, pending); err != nil {
+			if err := request(); err != nil {
 				return err
 			}
 		}
 		if len(pending) == 0 {
-			progress = peerProgress{}
+			progress.pulling = false
 		} else {
 			if !progress.pulling {
 				progress.start = e.chain.CurrentBlock().Number.Uint64()
@@ -406,6 +482,28 @@ func rasterIdentity(dir string) (*ecdsa.PrivateKey, error) {
 	return key, os.Link(tmp.Name(), path)
 }
 
+func parseRasterPeer(raw string) (*enode.Node, error) {
+	pub, addr, ok := strings.Cut(strings.TrimPrefix(raw, "enode://"), "@")
+	if !ok || !strings.HasPrefix(raw, "enode://") || len(pub) != 128 {
+		return nil, errRasterPeer
+	}
+	endpoint, err := netip.ParseAddrPort(strings.TrimSuffix(addr, "?discport=0"))
+	if err != nil || endpoint.Port() == 0 || endpoint.Addr().Zone() != "" ||
+		endpoint.Addr().IsUnspecified() || endpoint.Addr().IsMulticast() {
+		return nil, errRasterPeer
+	}
+	rawKey, err := hex.DecodeString(pub)
+	if err != nil {
+		return nil, errRasterPeer
+	}
+	public, err := crypto.UnmarshalPubkey(append([]byte{4}, rawKey...))
+	if err != nil {
+		return nil, errRasterPeer
+	}
+	node := enode.NewV4(public, endpoint.Addr().AsSlice(), int(endpoint.Port()), 0)
+	return node, nil
+}
+
 func startPeers(ctx context.Context, e *rasterEngine, dataDir, listen string, peers []string) (*p2p.Server, error) {
 	if ctx == nil || ctx.Err() != nil || e == nil || e.chain == nil || e.network == 0 || dataDir == "" ||
 		e.genesis == (common.Hash{}) || e.chain.Genesis().Hash() != e.genesis || len(peers) > 8 {
@@ -427,39 +525,45 @@ func startPeers(ctx context.Context, e *rasterEngine, dataDir, listen string, pe
 	seen := map[enode.ID]bool{enode.PubkeyToIDV4(&key.PublicKey): true}
 	var nodes []*enode.Node
 	for _, raw := range peers {
-		pub, addr, ok := strings.Cut(strings.TrimPrefix(raw, "enode://"), "@")
-		if !ok || !strings.HasPrefix(raw, "enode://") || len(pub) != 128 {
-			return nil, errRasterPeer
-		}
-		endpoint, err := netip.ParseAddrPort(strings.TrimSuffix(addr, "?discport=0"))
-		if err != nil || endpoint.Port() == 0 || endpoint.Addr().Zone() != "" ||
-			endpoint.Addr().IsUnspecified() || endpoint.Addr().IsMulticast() {
-			return nil, errRasterPeer
-		}
-		rawKey, err := hex.DecodeString(pub)
+		node, err := parseRasterPeer(raw)
 		if err != nil {
-			return nil, errRasterPeer
+			return nil, err
 		}
-		public, err := crypto.UnmarshalPubkey(append([]byte{4}, rawKey...))
-		if err != nil {
-			return nil, errRasterPeer
-		}
-		node := enode.NewV4(public, endpoint.Addr().AsSlice(), int(endpoint.Port()), 0)
 		if seen[node.ID()] {
 			return nil, errRasterPeer
 		}
 		seen[node.ID()] = true
 		nodes = append(nodes, node)
 	}
+	// Add the companion only to the explicitly selected public bootstrap.
+	// Custom peers and private loopback connections stay independent.
+	const official = "enode://a6a01db97d095bc84a950cec56e0dd42d634c35826eb597e2762c8549a4a583c6dd4cfe181ff8ab6efa4a1aa7febf43be659ab903eeb6c2b236bdd727fc426bb@15.235.162.235:30303"
+	const companion = "enode://6a5f38eece9257d2347d3133bca0ffc50a486d75fb05f4f8c0f55d7409eb59de944910b480da7c1279e9c6817408f2922f7ac638dd5c4cc7c758d79aeca8123a@15.235.162.235:30304?discport=0"
+	for _, raw := range peers {
+		if strings.TrimSuffix(raw, "?discport=0") == official && len(nodes) < 8 {
+			n, err := parseRasterPeer(companion)
+			if err != nil {
+				return nil, err
+			}
+			if !seen[n.ID()] {
+				nodes = append(nodes, n)
+			}
+			break
+		}
+	}
+	protocol := func(version uint, length uint64) p2p.Protocol {
+		return p2p.Protocol{Name: "raster", Version: version, Length: length,
+			Run: func(peer *p2p.Peer, rw p2p.MsgReadWriter) error { return e.runPeer(ctx, peer, rw, version) }}
+	}
 	srv := &p2p.Server{Config: p2p.Config{
-		Name: "RasterChain", PrivateKey: key, ListenAddr: listen, MaxPeers: 16, DialRatio: 2,
-		NoDiscovery: true, NoDial: len(nodes) == 0, StaticNodes: nodes,
-		Protocols: []p2p.Protocol{{Name: "raster", Version: 1, Length: rasterMessages,
-			Run: func(peer *p2p.Peer, rw p2p.MsgReadWriter) error { return e.runPeer(ctx, peer, rw) }}},
+		Name: "RasterChain", PrivateKey: key, ListenAddr: listen, MaxPeers: 32, DialRatio: 4,
+		NoDiscovery: true, StaticNodes: nodes,
+		Protocols: []p2p.Protocol{protocol(1, rasterMessages), protocol(2, rasterV2Messages)},
 	}}
+	e.book = newPeerBook(srv, dataDir, nodes, listen)
 	if err := srv.Start(); err != nil {
 		return nil, err
 	}
-	// The owner calls Stop synchronously before shutting down the database.
+	go e.book.run(ctx)
 	return srv, nil
 }

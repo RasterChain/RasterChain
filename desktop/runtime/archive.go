@@ -156,13 +156,25 @@ func (e *rasterEngine) importBlock(packet *blockPacket) error {
             return err
         }
     }
-    if _, err := e.chain.InsertChain(types.Blocks{block}); err != nil {
+    if err := e.insertVerified(block, parent, h, raw); err != nil {
         return err
     }
     if !e.chain.HasBlockAndState(block.Hash(), block.NumberU64()) {
         return errors.New("block was not committed to the archive")
     }
     return nil
+}
+
+// Called under importMu only after verifyChain and verifyWeakBodies succeed.
+// Snapshot canonical bytes, never caller-owned header pointers. An encoding
+// failure simply leaves Core-Geth on its normal full verification path.
+func (e *rasterEngine) insertVerified(block *types.Block, parent, h *types.Header, raw []byte) error {
+    if headers, err := rlp.EncodeToBytes([2]*types.Header{parent, h}); err == nil {
+        e.inserting.Store(&verifiedImport{headers, raw})
+        defer e.inserting.Store(nil)
+    }
+    _, err := e.chain.InsertChain(types.Blocks{block})
+    return err
 }
 
 // Late proofs must belong to an actual ancestor of this exact parent.

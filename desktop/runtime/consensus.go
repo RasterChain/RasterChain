@@ -42,8 +42,11 @@ type rasterEngine struct {
     db ethdb.Database
     chain *core.BlockChain
     importMu sync.Mutex
+    inserting atomic.Pointer[verifiedImport]
     peerHeads sync.Map
     activePeers sync.Map // authenticated RasterChain peers and in-flight pulls
+    book *peerBook
+    fastProgress atomic.Int64
     synced atomic.Int64
     txPool transactionPool
     outgoing announcementFeed
@@ -166,7 +169,31 @@ func (e *rasterEngine) Author(h *types.Header) (common.Address, error) {
     return h.Coinbase, nil
 }
 
+// Only the serialized InsertChain call publishes a successful verification.
+// Core-Geth checks headers on another goroutine, so capture the attempt at
+// batch entry and consume it at most once, while that same call is active.
+type verifiedImport struct {
+    headers, evidence []byte
+}
+
+func (e *rasterEngine) consumeImport(attempt *verifiedImport, p, h *types.Header, b blockEvidence) bool {
+    if attempt == nil || p == nil || p.Number == nil || h == nil || h.Number == nil ||
+        h.Difficulty == nil || h.BaseFee == nil {
+        return false
+    }
+    headers, err := rlp.EncodeToBytes([2]*types.Header{p, h})
+    if err != nil || !bytes.Equal(headers, attempt.headers) {
+        return false
+    }
+    evidence, err := rlp.EncodeToBytes(b)
+    return err == nil && bytes.Equal(evidence, attempt.evidence) && e.inserting.CompareAndSwap(attempt, nil)
+}
+
 func (e *rasterEngine) VerifyHeader(c consensus.ChainHeaderReader, h *types.Header, _ bool) error {
+    return e.verifyHeader(c, h, nil)
+}
+
+func (e *rasterEngine) verifyHeader(c consensus.ChainHeaderReader, h *types.Header, attempt *verifiedImport) error {
     if err := checkHeaderTime(time.Now(), h); err != nil {
         return err
     }
@@ -184,17 +211,24 @@ func (e *rasterEngine) VerifyHeader(c consensus.ChainHeaderReader, h *types.Head
     if err != nil {
         return err
     }
+    if e.consumeImport(attempt, p, h, b) {
+        return nil
+    }
     return e.verifyChain(p, h, b)
 }
 
 func (e *rasterEngine) VerifyHeaders(c consensus.ChainHeaderReader, headers []*types.Header, _ []bool) (chan<- struct{}, <-chan error) {
     abort, results := make(chan struct{}), make(chan error, 1)
+    var attempt *verifiedImport
+    if bc, ok := c.(*core.BlockChain); ok && bc == e.chain && len(headers) == 1 {
+        attempt = e.inserting.Load()
+    }
     go func() {
         defer close(results)
         var err error
         for i, h := range headers {
             if err == nil && i == 0 {
-                err = e.VerifyHeader(c, h, true)
+                err = e.verifyHeader(c, h, attempt)
             } else if err == nil {
                 err = checkHeaderTime(time.Now(), h)
                 if err == nil && h.Time > uint64(time.Now().Unix()) {

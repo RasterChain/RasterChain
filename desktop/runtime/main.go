@@ -22,7 +22,7 @@ import (
     "github.com/ethereum/go-ethereum/rlp"
 )
 
-const clientVersion = "1.0.6"
+const clientVersion = "1.0.7"
 const missingPeerValue = "--peer requires a RasterChain enode. In PowerShell, set $peer before using it"
 
 var miningUUID = regexp.MustCompile(`^GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
@@ -130,6 +130,8 @@ func runClient(ctx context.Context, args []string) (err error) {
         }
         return errors.New("invalid command options. Use --help for the available options")
     }
+    var peerCommands <-chan string
+    var cancelParent context.CancelFunc
     if *supervised {
         if cmd != "node" && cmd != "mine" {
             return errors.New("--parent-pipe requires node or mine")
@@ -140,12 +142,11 @@ func runClient(ctx context.Context, args []string) (err error) {
         }
         child, cancel := context.WithCancel(ctx)
         defer cancel()
-        go func() {
-            var stop [1]byte
-            _, _ = os.Stdin.Read(stop[:])
-            cancel()
-        }()
+        cancelParent = cancel
         ctx = child
+        commands := make(chan string, parentPeerCommandQueue)
+        go readParentPipe(os.Stdin, cancel, commands)
+        peerCommands = commands
     }
     if cmd == "mine" && strings.HasPrefix(*payout, "-") {
         return errors.New("--beneficiary requires a public XRC receiving address")
@@ -250,11 +251,21 @@ func runClient(ctx context.Context, args []string) (err error) {
         }
         return rlp.Encode(os.Stdout, packet)
     }
-    server, err := startPeers(ctx, e, filepath.Join(root, opening.hash.Hex()), *listen, peers.values)
+    peerCtx, cancelPeers := context.WithCancel(ctx)
+    server, err := startPeers(peerCtx, e, filepath.Join(root, opening.hash.Hex()), *listen, peers.values)
     if err != nil {
+        cancelPeers()
         return err
     }
     defer server.Stop()
+    defer cancelPeers()
+    var peerControl *peerControlRPC
+    if *supervised {
+        // Cancel before stopping the peer server, including on a startup error.
+        defer cancelParent()
+        peerControl = newPeerControlRPC(e, server)
+        go applyParentPeerCommands(ctx, peerCommands, e.book)
+    }
     if *activity != "" {
         closeIndex, err := startActivityRPC(e, *activity)
         if err != nil {
@@ -271,7 +282,7 @@ func runClient(ctx context.Context, args []string) (err error) {
             display = newMiningStatus(ctx, gpuIDs)
             defer display.close()
         }
-        closeRPC, err := startRPC(ctx, e, *endpoint, display)
+        closeRPC, err := startRPC(ctx, e, *endpoint, display, peerControl)
         if err != nil {
             return err
         }

@@ -8,11 +8,41 @@ import (
     "time"
 
     "github.com/ethereum/go-ethereum/common"
+    "github.com/ethereum/go-ethereum/common/hexutil"
     "github.com/ethereum/go-ethereum/consensus"
     "github.com/ethereum/go-ethereum/core/types"
 )
 
 var errNoSyncedPeer = errors.New("mining requires a synchronized RasterChain peer")
+
+// Keep the original peer and launch checks on every retry. A peer transition
+// must not restart the process or reset any GPU safety state.
+func (e *rasterEngine) waitForMiningPeer(ctx context.Context) error {
+    tick := time.NewTicker(500 * time.Millisecond)
+    defer tick.Stop()
+    var next time.Time
+    for time.Now().Unix() < openingUnix || !e.hasSyncedPeer() {
+        if time.Now().After(next) {
+            height := e.chain.CurrentBlock().Number.Uint64()
+            net := networkRPC{e}
+            view := archiveRPC{e}
+            if count := net.PeerCount(); count == 0 {
+                log.Printf("Miner waiting for a RasterChain peer · local block %d · check peer address and connection", height)
+            } else if sync, ok := view.Syncing().(map[string]hexutil.Uint64); ok {
+                log.Printf("Miner waiting for sync · local block %d · peer target %d · peers %d", height, uint64(sync["highestBlock"]), uint64(count))
+            } else {
+                log.Printf("Miner waiting for a matching chain head · local block %d · peers %d", height, uint64(count))
+            }
+            next = time.Now().Add(15 * time.Second)
+        }
+        select {
+        case <-ctx.Done():
+            return ctx.Err()
+        case <-tick.C:
+        }
+    }
+    return ctx.Err()
+}
 
 func (e *rasterEngine) SealHash(h *types.Header) common.Hash {
     if h == nil || h.Number == nil || h.Number.Sign() <= 0 || !h.Number.IsUint64() {
@@ -205,6 +235,12 @@ func (e *rasterEngine) mine(ctx context.Context, payee common.Address, pooled, r
     }
     for ctx.Err() == nil {
         err := e.mineHeight(ctx, payee, pooled)
+        if errors.Is(err, errNoSyncedPeer) {
+            if err := e.waitForMiningPeer(ctx); err != nil {
+                return err
+            }
+            continue
+        }
         if err != nil && !errors.Is(err, errStaleWork) {
             return err
         }

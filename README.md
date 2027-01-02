@@ -6,15 +6,19 @@ RasterChain is a proof-of-work network. Its native currency is **XRC**. You can 
 
 ## Choose your download
 
-| What you want to do | Download |
+For a wallet and graphical mining controls, use [Desktop releases](https://github.com/RasterChain/Desktop/releases). For the command line, open [CLI releases](https://github.com/RasterChain/RasterChain/releases), find the release marked **Latest** and expand **Assets**.
+
+| Platform and use | File |
 | --- | --- |
-| Run a node or mine on Windows x64 | [Windows command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-windows-amd64.zip) |
-| Run a node or mine on Linux x64 | [Linux command-line client](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-linux-amd64.zip) |
-| Run a Linux x64 server without a GPU | [Linux archive node](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/RasterChain-archive-linux-amd64.zip) |
+| Windows x64 node or NVIDIA miner | `RasterChain-windows-amd64.zip` |
+| Linux x64 node or NVIDIA miner | `RasterChain-linux-amd64.zip` |
+| Linux x64 archive server without mining | `RasterChain-archive-linux-amd64.zip` |
 
-These are command-line programs. Open a terminal in the extracted folder so you can see startup messages. The graphical app is maintained separately as [Desktop](https://github.com/RasterChain/Desktop).
+Download your ZIP and `SHA256SUMS` from the same release. The source archives and Desktop compatibility manifest are not needed to run the CLI.
 
-The binaries are unsigned. Before extracting, compare the SHA-256 digest with the matching entry in [SHA256SUMS](https://github.com/RasterChain/RasterChain/releases/download/v1.0.5/SHA256SUMS). On Windows, use `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, use `sha256sum RasterChain-linux-amd64.zip` with the name of your download.
+Before extracting, compare the SHA-256 hash with the line for that exact filename in `SHA256SUMS`. In PowerShell, run `Get-FileHash .\RasterChain-windows-amd64.zip`. On Linux, run `sha256sum RasterChain-linux-amd64.zip` or substitute the archive server filename. If the hashes differ, stop and download the files again.
+
+Extract the full ZIP into a new folder. Open a terminal there to run the client. The binaries are unsigned.
 
 ## Checking and updating your version
 
@@ -25,6 +29,21 @@ Desktop manages its own CLI. Compatible versions of Desktop can download a verif
 For a standalone CLI, verify the ZIP with SHA256SUMS, extract it to a fresh directory and switch after the current process exits. Keep your data directory. The Desktop compatibility manifest is for automated updates and does not need to be installed manually.
 
 ## Run a node
+
+### Peer discovery and bulk sync
+
+The official archive address below also selects a second RasterChain bootstrap on TCP 30304. Both currently run on the same host. You can instead pass one or more independent RasterChain addresses with repeated `--peer` options. Use the full public enode address for each. Only RasterChain peers with the matching chain, network and genesis participate in sync. Do not use Ethereum or Ethereum Classic peers.
+
+Compatible peers exchange recently observed public listener addresses and retrieve up to 64 consecutive blocks per request. Larger blocks or proof-heavy ranges use smaller responses. Older peers still work one block at a time. Your node checks every block, proof and state transition locally. A small cache of connected peer addresses allows reconnection after a restart.
+
+To serve other nodes, add `--listen 0.0.0.0:30303` to a CLI node or mining command. Without this option the CLI makes outbound connections only. Desktop enables incoming connections by default, with an opt-out under **Node**. A listener can be announced to connected peers. Other users still need a reachable TCP port. Neither the CLI nor Desktop changes your router or firewall. Keep wallet RPC on loopback.
+
+The second bootstrap can also be specified directly.
+
+```text
+enode://6a5f38eece9257d2347d3133bca0ffc50a486d75fb05f4f8c0f55d7409eb59de944910b480da7c1279e9c6817408f2922f7ac638dd5c4cc7c758d79aeca8123a@15.235.162.235:30304?discport=0
+```
+
 
 A node checks and stores blocks. It can run without mining. Use a dedicated data directory with space for the growing archive. If you're here to mine, you can [skip directly to mining](#mine). The miner starts its own node.
 
@@ -86,6 +105,12 @@ To share statistics for one run, append `--report-mining` to your usual `mine` c
 About once a minute, the miner sends completed GPU attempts, the expected and observed number of strong results, elapsed seconds, mode, chain ID, a sequence number and a random session ID to https://explorer.rasterchain.org/api/v1/mining-report. The server sees the connection IP. Reports contain no wallet address or GPU identifiers. The explorer retains only the latest interval per active session for up to 150 seconds in memory.
 
 Completed attempts include stale results and results discarded after another GPU finds a candidate. Strong results are target matches, not guaranteed block wins. Reports are voluntary, unverified and independent of rewards. The explorer cannot count attempts from clients that do not report.
+
+### Sync and live mining status
+
+Mining waits until a peer confirms the same verified chain head. During a first sync, compare the local block and peer target in the log. If the local block keeps rising, leave the node running. If there are no peers, check your configured RasterChain peer and network connection. A temporary loss of sync makes the miner wait for a matching head again. A GPU safety stop still requires attention.
+
+Desktop can read a local temperature for each selected GPU while sync is in progress. During mining, the displayed rate comes from completed GPU work over elapsed time. A missing or expired reading is unavailable. These local readings do not require optional statistics sharing.
 
 ## Common problems
 

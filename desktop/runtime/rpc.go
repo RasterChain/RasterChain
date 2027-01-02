@@ -21,11 +21,30 @@ import (
 )
 
 // Only these receivers are registered. Never expose the engine's methods,
-// account manager, signing facilities, peer controls or miner over RPC.
+// account manager, signing facilities, peer mutations or miner over RPC.
 type archiveRPC struct{ e *rasterEngine }
 type networkRPC struct{ e *rasterEngine }
 
-func startRPC(ctx context.Context, e *rasterEngine, address string) (func(), error) {
+type miningRPC struct {
+	e *rasterEngine
+	display *miningStatus
+}
+
+func (m *miningRPC) MiningStatus() miningStatusSnapshot {
+	s := m.display.MiningStatus()
+	if s.Phase != "paused" && !m.e.hasSyncedPeer() {
+		s.Phase, s.HashesPerSecond = "waiting", nil
+		for i := range s.Devices {
+			s.Devices[i].HashesPerSecond = nil
+			if s.Devices[i].State != "unavailable" {
+				s.Devices[i].State = "waiting"
+			}
+		}
+	}
+	return s
+}
+
+func startRPC(ctx context.Context, e *rasterEngine, address string, display *miningStatus, peerControl *peerControlRPC) (func(), error) {
 	if address == "" {
 		return func() {}, nil
 	}
@@ -48,6 +67,16 @@ func startRPC(ctx context.Context, e *rasterEngine, address string) (func(), err
 	}
 	if err := api.RegisterName("net", &networkRPC{e}); err != nil {
 		return nil, err
+	}
+	if display != nil {
+		if err := api.RegisterName("xrc", &miningRPC{e, display}); err != nil {
+			return nil, err
+		}
+	}
+	if peerControl != nil {
+		if err := api.RegisterName("xrc", peerControl); err != nil {
+			return nil, err
+		}
 	}
 	listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(addr))
 	if err != nil {
